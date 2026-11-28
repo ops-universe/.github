@@ -1,0 +1,59 @@
+name: Reusable scaffold acceptance
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  scaffold-acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Verify scaffold files and evidence status
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {lstatSync,readFileSync} from 'node:fs';
+          import {join} from 'node:path';
+          const required = ['README.md','AGENTS.md','ROADMAP.md','CHANGELOG.md','CONTRIBUTING.md','SECURITY.md','LICENSE','product.json','.ops/project.json','docs/architecture/overview.md','docs/security/threat-model.md','docs/status/IMPLEMENTATION-STATUS.md','docs/status/RESUME.md','package.json','package-lock.json','website-react/package.json','website-react/package-lock.json','website-react/src/main.jsx','website-react/public/logo.svg','website-react/public/favicon.svg','.github/workflows/ci.yml'];
+          for (const file of required) {
+            let path = '.';
+            for (const part of file.split('/')) {
+              path = join(path,part);
+              assert.ok(!lstatSync(path).isSymbolicLink(),'Symlink refused: '+path);
+            }
+            assert.ok(lstatSync(path).isFile() && lstatSync(path).size > 0,'Missing or empty: '+file);
+          }
+          const json = p => JSON.parse(readFileSync(p,'utf8'));
+          const p=json('product.json'), m=json('.ops/project.json');
+          assert.match(p.name,/^[A-Za-z][A-Za-z0-9]*Ops$/);
+          assert.equal(p.id,p.name.toLowerCase());
+          assert.equal(p.name,m.name);
+          assert.equal(p.maturity,'Scaffolded');
+          assert.equal(m.maturity,'scaffolded');
+          assert.equal(p.verificationEvidence.releaseAuthorized,false);
+          for (const dir of ['.','website-react']) {
+            const pkg=json(join(dir,'package.json')), lock=json(join(dir,'package-lock.json'));
+            assert.equal(pkg.name,lock.name);
+            assert.equal(pkg.name,lock.packages[''].name);
+          }
+          assert.match(json('website-react/package.json').dependencies['@ops-universe/ui'],/^git\+https:\/\/github\.com\/ops-universe\/ops-ui\.git#[a-f0-9]{40}$/);
+          NODE
+      - name: Install and test starter
+        run: |
+          npm ci
+          npm audit --audit-level=high
+          npm test
+      - name: Build website
+        working-directory: website-react
+        run: |
+          npm ci
+          npm audit --audit-level=high
+          npm run build
+          test -f dist/index.html
+          test -z "$(find dist -type l -print -quit)"
